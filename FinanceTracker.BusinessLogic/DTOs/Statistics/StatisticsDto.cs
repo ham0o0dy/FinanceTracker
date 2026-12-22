@@ -1,4 +1,6 @@
-﻿namespace FinanceTracker.BusinessLogic.DTOs.Statistics;
+using System.ComponentModel.DataAnnotations;
+
+namespace FinanceTracker.BusinessLogic.DTOs.Statistics;
 
 public class CategoryStatistics
 {
@@ -29,11 +31,20 @@ public class StatisticsDto
     public List<TimelinePoint> Timeline { get; set; } = new();
 }
 
+// Query string of GET /api/statistics. from and to are required in swagger.json.
 public class StatisticsQueryParameters
 {
-    public DateOnly From { get; set; }
-    public DateOnly To { get; set; }
+    [Required]
+    public DateOnly? From { get; set; }
+
+    [Required]
+    public DateOnly? To { get; set; }
+
     public Guid? AccountId { get; set; }
+
+    [RegularExpression("^[A-Z]{3}$")]
     public string? Currency { get; set; }
-    public string GroupBy { get; set; } = "day"; // day | month
+
+    [RegularExpression("^(day|month)$")]
+    public string GroupBy { get; set; } = "day";
 }

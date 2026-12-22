@@ -1,27 +1,34 @@
-﻿using FinanceTracker.BusinessLogic.DTOs.Statistics;
+using FinanceTracker.BusinessLogic.DTOs.Statistics;
 using FinanceTracker.BusinessLogic.Exceptions;
 using FinanceTracker.DataAccess;
 using FinanceTracker.DataAccess.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 
 namespace FinanceTracker.BusinessLogic.Services;
 
-public class StatisticsService(FinanceTrackerDbContext db) : IStatisticsService
+public class StatisticsService(FinanceTrackerDbContext db, IConfiguration configuration) : IStatisticsService
 {
     public async Task<StatisticsDto> GetAsync(Guid userId, StatisticsQueryParameters query)
     {
-        // R16: exactly one of accountId / currency, period <= 366 days.
+        var fromDate = query.From!.Value;
+        var toDate = query.To!.Value;
+
+        // R16: exactly one of accountId / currency, period of at most 366 days.
         var hasAccountId = query.AccountId is not null;
         var hasCurrency = !string.IsNullOrEmpty(query.Currency);
 
         if (hasAccountId == hasCurrency) // both or neither
             throw new BadRequestApiException("Provide exactly one of accountId or currency.");
 
-        if (query.From > query.To)
+        if (fromDate > toDate)
             throw new BadRequestApiException("'from' cannot be later than 'to'.");
 
-        if ((query.To.ToDateTime(TimeOnly.MinValue) - query.From.ToDateTime(TimeOnly.MinValue)).TotalDays > 366)
+        if ((toDate.ToDateTime(TimeOnly.MinValue) - fromDate.ToDateTime(TimeOnly.MinValue)).TotalDays > 366)
             throw new BadRequestApiException("The period cannot exceed 366 days.");
+
+        if (hasCurrency && !CurrencyList.Allowed(configuration).Contains(query.Currency!))
+            throw new BadRequestApiException($"Currency '{query.Currency}' is not supported.");
 
         List<Guid> accountIds;
         string currency;
@@ -48,35 +55,25 @@ public class StatisticsService(FinanceTrackerDbContext db) : IStatisticsService
 
         var operations = await db.Operations
             .Include(o => o.Category)
-            .Where(o => accountIds.Contains(o.AccountId) && o.Date >= query.From && o.Date <= query.To)
+            .Where(o => accountIds.Contains(o.AccountId) && o.Date >= fromDate && o.Date <= toDate)
             .ToListAsync();
 
         var totalIncome = operations.Where(o => o.Type == OperationType.Income).Sum(o => o.Amount);
         var totalExpense = operations.Where(o => o.Type == OperationType.Expense).Sum(o => o.Amount);
 
-        var byCategory = operations
+        var categoryStats = operations
             .GroupBy(o => new { o.CategoryId, o.Category.Name, o.Type })
-            .Select(g => new
+            .Select(g =>
             {
-                g.Key.CategoryId,
-                g.Key.Name,
-                g.Key.Type,
-                Amount = g.Sum(o => o.Amount)
-            })
-            .ToList();
-
-        var categoryStats = byCategory
-            .Select(c =>
-            {
-                var typeTotal = c.Type == OperationType.Income ? totalIncome : totalExpense;
-                var share = typeTotal == 0 ? 0 : Math.Round((double)(c.Amount / typeTotal), 4);
+                var amount = g.Sum(o => o.Amount);
+                var typeTotal = g.Key.Type == OperationType.Income ? totalIncome : totalExpense;
                 return new CategoryStatistics
                 {
-                    CategoryId = c.CategoryId,
-                    CategoryName = c.Name,
-                    Type = c.Type.ToString(),
-                    Amount = c.Amount,
-                    Share = share
+                    CategoryId = g.Key.CategoryId,
+                    CategoryName = g.Key.Name,
+                    Type = g.Key.Type.ToString(),
+                    Amount = amount,
+                    Share = typeTotal == 0 ? 0 : Math.Round((double)(amount / typeTotal), 4)
                 };
             })
             .OrderByDescending(c => c.Amount)
@@ -106,8 +103,8 @@ public class StatisticsService(FinanceTrackerDbContext db) : IStatisticsService
 
         return new StatisticsDto
         {
-            From = query.From,
-            To = query.To,
+            From = fromDate,
+            To = toDate,
             Currency = currency,
             AccountId = hasAccountId ? query.AccountId : null,
             TotalIncome = totalIncome,
