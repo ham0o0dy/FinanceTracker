@@ -1,4 +1,4 @@
-﻿using FinanceTracker.BusinessLogic.DTOs.Categories;
+using FinanceTracker.BusinessLogic.DTOs.Categories;
 using FinanceTracker.BusinessLogic.Services;
 using FinanceTracker.DataAccess.Entities;
 using Microsoft.AspNetCore.Authorization;
@@ -21,7 +21,8 @@ public class CategoriesController(ICategoryService categoryService) : ApiControl
     public async Task<ActionResult<CategoryDto>> Create(CreateCategoryRequest request)
     {
         var result = await categoryService.CreateAsync(CurrentUserId, request);
-        return StatusCode(201, result);
+        // There is no "get one category" endpoint, so the Location is built from the id directly.
+        return Created($"/api/categories/{result.Id}", result);
     }
 
     [HttpPut("{id:guid}")]
