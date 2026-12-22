@@ -85,6 +85,7 @@ using (var scope = app.Services.CreateScope())
 }
 
 app.UseExceptionHandler(); // routes unhandled exceptions to ApiExceptionHandler
+app.UseStatusCodePages();
 
 if (app.Environment.IsDevelopment())
 {
