@@ -1,4 +1,4 @@
-﻿using FinanceTracker.BusinessLogic.DTOs.Common;
+using FinanceTracker.BusinessLogic.DTOs.Common;
 using FinanceTracker.BusinessLogic.DTOs.Transfers;
 using FinanceTracker.BusinessLogic.Exceptions;
 using FinanceTracker.DataAccess;
@@ -11,26 +11,47 @@ public class TransferService(FinanceTrackerDbContext db) : ITransferService
 {
     public async Task<PagedResult<TransferDto>> GetAllAsync(Guid userId, TransferQueryParameters query)
     {
+        if (query.From is not null && query.To is not null && query.From > query.To)
+            throw new BadRequestApiException("'from' cannot be later than 'to'.");
+
         var baseQuery = db.Transfers
             .Include(t => t.FromAccount)
             .Include(t => t.ToAccount)
-            .Where(t => t.FromAccount.UserId == userId)
-            .OrderByDescending(t => t.Date).ThenByDescending(t => t.CreatedAt);
+            .Where(t => t.FromAccount.UserId == userId);
 
-        var pageSize = Math.Clamp(query.PageSize <= 0 ? 20 : query.PageSize, 1, 100);
-        var page = query.Page <= 0 ? 1 : query.Page;
+        if (query.AccountId is not null)
+        {
+            var accountId = query.AccountId.Value;
+            baseQuery = baseQuery.Where(t => t.FromAccountId == accountId || t.ToAccountId == accountId);
+        }
 
-        var totalCount = await baseQuery.CountAsync();
-        var items = await baseQuery
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
+        if (query.From is not null)
+        {
+            var fromDate = query.From.Value;
+            baseQuery = baseQuery.Where(t => t.Date >= fromDate);
+        }
+
+        if (query.To is not null)
+        {
+            var toDate = query.To.Value;
+            baseQuery = baseQuery.Where(t => t.Date <= toDate);
+        }
+
+        var ordered = baseQuery
+            .OrderByDescending(t => t.Date)
+            .ThenByDescending(t => t.CreatedAt);
+
+        var totalCount = await ordered.CountAsync();
+        var items = await ordered
+            .Skip((query.Page - 1) * query.PageSize)
+            .Take(query.PageSize)
             .ToListAsync();
 
         return new PagedResult<TransferDto>
         {
             Items = items.Select(ToDto).ToList(),
-            Page = page,
-            PageSize = pageSize,
+            Page = query.Page,
+            PageSize = query.PageSize,
             TotalCount = totalCount
         };
     }
@@ -43,12 +64,12 @@ public class TransferService(FinanceTrackerDbContext db) : ITransferService
 
     public async Task<TransferDto> CreateAsync(Guid userId, CreateTransferRequest request)
     {
-        var fromAccount = await db.Accounts.FirstOrDefaultAsync(a => a.Id == request.FromAccountId)
+        var fromAccount = await db.Accounts.FirstOrDefaultAsync(a => a.Id == request.FromAccountId!.Value)
             ?? throw new NotFoundApiException("Source account not found.");
-        var toAccount = await db.Accounts.FirstOrDefaultAsync(a => a.Id == request.ToAccountId)
+        var toAccount = await db.Accounts.FirstOrDefaultAsync(a => a.Id == request.ToAccountId!.Value)
             ?? throw new NotFoundApiException("Destination account not found.");
 
-        // R15 / R8: both accounts must belong to the requesting user.
+        // R8 / R15: both accounts must belong to the requesting user.
         if (fromAccount.UserId != userId || toAccount.UserId != userId)
             throw new ForbiddenApiException("Both accounts must belong to you.");
 
@@ -58,16 +79,16 @@ public class TransferService(FinanceTrackerDbContext db) : ITransferService
         if (fromAccount.Currency != toAccount.Currency)
             throw new BadRequestApiException("A transfer requires both accounts to use the same currency.");
 
-        // R2: amount > 0, at most 2 decimals.
-        if (request.Amount <= 0)
+        // R2: amount > 0, at most 2 decimal places.
+        var amount = request.Amount!.Value;
+        if (amount <= 0)
             throw new BadRequestApiException("Amount must be greater than zero.");
-        if (decimal.Round(request.Amount, 2) != request.Amount)
+        if (decimal.Round(amount, 2) != amount)
             throw new BadRequestApiException("Amount can have at most 2 decimal places.");
-        if (request.Amount > 9_999_999_999_999_999.99m)
-            throw new BadRequestApiException("Amount is too large.");
 
-        // R4: date not later than today.
-        if (request.Date > DateOnly.FromDateTime(DateTime.UtcNow))
+        // R4: date not later than today (UTC).
+        var date = request.Date!.Value;
+        if (date > DateOnly.FromDateTime(DateTime.UtcNow))
             throw new BadRequestApiException("Date cannot be in the future.");
 
         // R5: both accounts must be non-archived.
@@ -78,19 +99,17 @@ public class TransferService(FinanceTrackerDbContext db) : ITransferService
         {
             Id = Guid.NewGuid(),
             FromAccountId = fromAccount.Id,
+            FromAccount = fromAccount,
             ToAccountId = toAccount.Id,
-            Amount = request.Amount,
-            Date = request.Date,
+            ToAccount = toAccount,
+            Amount = amount,
+            Date = date,
             Comment = request.Comment,
             CreatedAt = DateTime.UtcNow
         };
 
         db.Transfers.Add(transfer);
         await db.SaveChangesAsync();
-
-        // Reload with navigation properties for the DTO mapping.
-        transfer.FromAccount = fromAccount;
-        transfer.ToAccount = toAccount;
 
         return ToDto(transfer);
     }
