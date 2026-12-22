@@ -1,26 +1,26 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
+using FinanceTracker.BusinessLogic.Validation;
 
 namespace FinanceTracker.BusinessLogic.DTOs.Operations;
 
+// Nullable types + [Required] make a missing field a 400 validation error
+// (a plain Guid or DateOnly would silently become an empty value).
 public class CreateOperationRequest
 {
     [Required]
-    public Guid AccountId { get; set; }
+    public Guid? AccountId { get; set; }
 
     [Required]
-    public Guid CategoryId { get; set; }
+    public Guid? CategoryId { get; set; }
 
     [Required, RegularExpression("^(Income|Expense)$")]
     public string Type { get; set; } = null!;
 
-    // R2: amount > 0, at most 2 decimals. The >0 part is checked here;
-    // the "at most 2 decimals" part is checked in the service (decimal.Round comparison),
-    // since DataAnnotations doesn't have a clean built-in attribute for that.
-    [Range(0.01, double.MaxValue)]
-    public decimal Amount { get; set; }
+    [Required, Range(0.01, double.MaxValue), TwoDecimalPlaces]
+    public decimal? Amount { get; set; }
 
     [Required]
-    public DateOnly Date { get; set; }
+    public DateOnly? Date { get; set; }
 
     [MaxLength(500)]
     public string? Comment { get; set; }
