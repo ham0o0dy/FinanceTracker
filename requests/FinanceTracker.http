@@ -1,82 +1,551 @@
 @baseUrl = https://localhost:7255
 
-### Login (demo user)
+# Demo user ids from the seed data (Appendix C)
+@demoCash = c0000000-0000-0000-0000-000000000001
+@demoDebit = c0000000-0000-0000-0000-000000000002
+@demoSavings = c0000000-0000-0000-0000-000000000003
+@salaryCategory = a0000000-0000-0000-0000-000000000001
+@foodCategory = b0000000-0000-0000-0000-000000000001
+
+# How to use this file:
+# 1. Start the API and send "2. Login" first - every other request uses its token.
+# 2. Send the requests from top to bottom. Part 1 follows the order of the endpoint table (section 4.2),
+#    Part 2 are the negative requests, each one marked with the rule it shows.
+# 3. The database must be freshly seeded (demo@fintracker.local / Demo12345).
+
+### ===== PART 1 - one request for every endpoint =====
+
+### 1. Register a new user (expect 201 and a Location header). The e-mail is unique on every run.
+# @name register
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{
+  "email": "user-{{$guid}}@test.local",
+  "name": "Second User",
+  "password": "Test12345"
+}
+
+### 2. Login as the demo user (expect 200 and an accessToken)
 # @name login
 POST {{baseUrl}}/api/auth/login
 Content-Type: application/json
 
-{ "email": "demo@fintracker.local", "password": "Demo12345" }
+{
+  "email": "demo@fintracker.local",
+  "password": "Demo12345"
+}
 
-### Accounts with balances (expect Cash 12710.00, Debit card 48928.50, Savings 2055.00)
+### 3. Current user (expect 200)
+GET {{baseUrl}}/api/users/me
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### 4. Update the name (expect 200)
+PUT {{baseUrl}}/api/users/me
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "name": "Demo User"
+}
+
+### 5. Accounts with balances (expect 200: Cash 12710.00, Debit card 48928.50, Savings 2055.00)
 GET {{baseUrl}}/api/accounts?includeArchived=false
 Authorization: Bearer {{login.response.body.$.accessToken}}
 
-### Create an account (expect 201)
+### 6. Create an account (expect 201)
 # @name newAccount
 POST {{baseUrl}}/api/accounts
 Authorization: Bearer {{login.response.body.$.accessToken}}
 Content-Type: application/json
 
-{ "name": "Travel", "currency": "EUR", "startAmount": 0.00 }
+{
+  "name": "Travel",
+  "currency": "EUR",
+  "startAmount": 100.00
+}
 
-### Currency outside the allowed list (expect 400)
-POST {{baseUrl}}/api/accounts
+### 7. Get the account (expect 200, balance 100.00)
+GET {{baseUrl}}/api/accounts/{{newAccount.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### 8. Update the account (expect 200)
+PUT {{baseUrl}}/api/accounts/{{newAccount.response.body.$.id}}
 Authorization: Bearer {{login.response.body.$.accessToken}}
 Content-Type: application/json
 
-{ "name": "Bad", "currency": "ABC", "startAmount": 0.00 }
+{
+  "name": "Travel fund",
+  "currency": "EUR",
+  "startAmount": 150.00
+}
 
-### R7: change currency of a used account (expect 409)
-PUT {{baseUrl}}/api/accounts/c0000000-0000-0000-0000-000000000001
-Authorization: Bearer {{login.response.body.$.accessToken}}
-Content-Type: application/json
-
-{ "name": "Cash", "currency": "USD", "startAmount": 5000.00 }
-
-### R6: delete an account that has history (expect 409)
-DELETE {{baseUrl}}/api/accounts/c0000000-0000-0000-0000-000000000001
-Authorization: Bearer {{login.response.body.$.accessToken}}
-
-### Archive the new account (expect 200)
+### 9. Archive the account (expect 200, isArchived true)
 PATCH {{baseUrl}}/api/accounts/{{newAccount.response.body.$.id}}/archive
 Authorization: Bearer {{login.response.body.$.accessToken}}
 Content-Type: application/json
 
-{ "isArchived": true }
+{
+  "isArchived": true
+}
 
-### Delete the new empty account (expect 204)
+### 10. Delete the account, it has no history (expect 204)
 DELETE {{baseUrl}}/api/accounts/{{newAccount.response.body.$.id}}
 Authorization: Bearer {{login.response.body.$.accessToken}}
-### Categories (expect 13)
+
+### 11. Categories (expect 200, 13 system categories)
 GET {{baseUrl}}/api/categories
 Authorization: Bearer {{login.response.body.$.accessToken}}
 
-### Create a category (expect 201)
+### 11b. Only expense categories (expect 200)
+GET {{baseUrl}}/api/categories?type=Expense
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### 12. Create a category (expect 201 and a Location header)
 # @name newCategory
 POST {{baseUrl}}/api/categories
 Authorization: Bearer {{login.response.body.$.accessToken}}
 Content-Type: application/json
 
-{ "name": "Books", "type": "Expense" }
+{
+  "name": "Books-{{$guid}}",
+  "type": "Expense"
+}
 
-### R10: same name again (expect 409)
-POST {{baseUrl}}/api/categories
+### 13. Rename the category (expect 200)
+PUT {{baseUrl}}/api/categories/{{newCategory.response.body.$.id}}
 Authorization: Bearer {{login.response.body.$.accessToken}}
 Content-Type: application/json
 
-{ "name": "books", "type": "Expense" }
+{
+  "name": "Study books-{{$guid}}"
+}
 
-### R10: repeating a system category name (expect 409)
-POST {{baseUrl}}/api/categories
-Authorization: Bearer {{login.response.body.$.accessToken}}
-Content-Type: application/json
-
-{ "name": "Food", "type": "Expense" }
-
-### R11: delete a system category (expect 403)
-DELETE {{baseUrl}}/api/categories/b0000000-0000-0000-0000-000000000001
-Authorization: Bearer {{login.response.body.$.accessToken}}
-
-### Delete the new category (expect 204)
+### 14. Delete the category, it is unused (expect 204)
 DELETE {{baseUrl}}/api/categories/{{newCategory.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### 15. Operations, first page (expect 200, totalCount 30, totalPages 2)
+GET {{baseUrl}}/api/operations
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### 15b. Filter by two categories, sorted by amount (expect 200)
+GET {{baseUrl}}/api/operations?categoryIds={{foodCategory}}&categoryIds=b0000000-0000-0000-0000-000000000006&sortBy=amountDesc&pageSize=5
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### 15c. Filter by account and dates (expect 200)
+GET {{baseUrl}}/api/operations?accountId={{demoCash}}&from=2026-09-01&to=2026-09-30&type=Expense
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### 16. Create an operation (expect 201, with accountName, currency and categoryName)
+# @name newOp
+POST {{baseUrl}}/api/operations
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "accountId": "{{demoDebit}}",
+  "categoryId": "{{foodCategory}}",
+  "type": "Expense",
+  "amount": 1250.00,
+  "date": "2026-10-05",
+  "comment": "Groceries"
+}
+
+### 17. Get the operation (expect 200)
+GET {{baseUrl}}/api/operations/{{newOp.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### 18. Update the operation (expect 200, amount 1300.00)
+PUT {{baseUrl}}/api/operations/{{newOp.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "accountId": "{{demoDebit}}",
+  "categoryId": "{{foodCategory}}",
+  "type": "Expense",
+  "amount": 1300.00,
+  "date": "2026-10-05",
+  "comment": "Groceries"
+}
+
+### 19. Delete the operation (expect 204)
+DELETE {{baseUrl}}/api/operations/{{newOp.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### 20. Create a transfer Debit card -> Cash (expect 201)
+# @name newTransfer
+POST {{baseUrl}}/api/transfers
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "fromAccountId": "{{demoDebit}}",
+  "toAccountId": "{{demoCash}}",
+  "amount": 500.00,
+  "date": "2026-10-05",
+  "comment": "Cash"
+}
+
+### 21. Transfers (expect 200, totalCount 3)
+GET {{baseUrl}}/api/transfers
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### 21b. Transfers of one account in September (expect 200, totalCount 1)
+GET {{baseUrl}}/api/transfers?accountId={{demoCash}}&from=2026-09-01&to=2026-09-30
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### 22. Get the transfer (expect 200)
+GET {{baseUrl}}/api/transfers/{{newTransfer.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### 23. Delete the transfer (expect 204)
+DELETE {{baseUrl}}/api/transfers/{{newTransfer.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### 24. Statistics, RUB, September (expect 200: income 60000.00, expense 53370.75, net 6629.25)
+GET {{baseUrl}}/api/statistics?currency=RUB&from=2026-09-01&to=2026-09-30&groupBy=day
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### 24b. Statistics, Debit card, August (expect 200: 60000.00, 52040.75, 7959.25)
+GET {{baseUrl}}/api/statistics?accountId={{demoDebit}}&from=2026-08-01&to=2026-08-31
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### 24c. Statistics, Savings, August to September, by month (expect 200: 600.00, 45.00, 555.00)
+GET {{baseUrl}}/api/statistics?accountId={{demoSavings}}&from=2026-08-01&to=2026-09-30&groupBy=month
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### ===== PART 2 - negative requests, each one marked with its rule =====
+
+### R3 - category of the wrong type (expect 400)
+POST {{baseUrl}}/api/operations
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "accountId": "{{demoDebit}}",
+  "categoryId": "{{salaryCategory}}",
+  "type": "Expense",
+  "amount": 10.00,
+  "date": "2026-10-05"
+}
+
+### R4 - date in the future (expect 400)
+POST {{baseUrl}}/api/operations
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "accountId": "{{demoDebit}}",
+  "categoryId": "{{foodCategory}}",
+  "type": "Expense",
+  "amount": 10.00,
+  "date": "2099-01-01"
+}
+
+### R5 - set up: create an account and archive it
+# @name archivedAccount
+POST {{baseUrl}}/api/accounts
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "name": "Old card",
+  "currency": "RUB",
+  "startAmount": 0.00
+}
+
+###
+PATCH {{baseUrl}}/api/accounts/{{archivedAccount.response.body.$.id}}/archive
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "isArchived": true
+}
+
+### R5 - operation on an archived account (expect 409)
+POST {{baseUrl}}/api/operations
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "accountId": "{{archivedAccount.response.body.$.id}}",
+  "categoryId": "{{foodCategory}}",
+  "type": "Expense",
+  "amount": 10.00,
+  "date": "2026-10-05"
+}
+
+### R5 - clean up, delete the archived account (expect 204)
+DELETE {{baseUrl}}/api/accounts/{{archivedAccount.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### R6 - delete an account that has history (expect 409)
+DELETE {{baseUrl}}/api/accounts/{{demoCash}}
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### R7 - change the currency of a used account (expect 409)
+PUT {{baseUrl}}/api/accounts/{{demoCash}}
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "name": "Cash",
+  "currency": "USD",
+  "startAmount": 5000.00
+}
+
+### R8 - transfer between accounts of different currencies (expect 400)
+POST {{baseUrl}}/api/transfers
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "fromAccountId": "{{demoCash}}",
+  "toAccountId": "{{demoSavings}}",
+  "amount": 100.00,
+  "date": "2026-10-05"
+}
+
+### R8 - transfer from an account to itself (expect 400)
+POST {{baseUrl}}/api/transfers
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "fromAccountId": "{{demoCash}}",
+  "toAccountId": "{{demoCash}}",
+  "amount": 100.00,
+  "date": "2026-10-05"
+}
+
+### R10 - set up: create a category
+# @name ruleCategory
+POST {{baseUrl}}/api/categories
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "name": "Rules-{{$guid}}",
+  "type": "Expense"
+}
+
+### R10 - the same name again (expect 409)
+POST {{baseUrl}}/api/categories
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "name": "{{ruleCategory.response.body.$.name}}",
+  "type": "Expense"
+}
+
+### R10 - the name of a system category of the same type (expect 409)
+POST {{baseUrl}}/api/categories
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "name": "food",
+  "type": "Expense"
+}
+
+### R11 - rename a system category (expect 403)
+PUT {{baseUrl}}/api/categories/{{foodCategory}}
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "name": "Groceries"
+}
+
+### R11 - delete a system category (expect 403)
+DELETE {{baseUrl}}/api/categories/{{foodCategory}}
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### R12 - set up: an operation that uses the new category
+# @name ruleOp
+POST {{baseUrl}}/api/operations
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "accountId": "{{demoDebit}}",
+  "categoryId": "{{ruleCategory.response.body.$.id}}",
+  "type": "Expense",
+  "amount": 5.00,
+  "date": "2026-10-05"
+}
+
+### R12 - delete a category that an operation uses (expect 409)
+DELETE {{baseUrl}}/api/categories/{{ruleCategory.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### R12 - clean up: delete the operation (expect 204)
+DELETE {{baseUrl}}/api/operations/{{ruleOp.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### R12 - clean up: delete the category (expect 204)
+DELETE {{baseUrl}}/api/categories/{{ruleCategory.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### R13 - register with an e-mail that exists (expect 409)
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{
+  "email": "demo@fintracker.local",
+  "name": "Copy",
+  "password": "Test12345"
+}
+
+### R14 - weak password, no uppercase letter or digit (expect 400)
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{
+  "email": "weak-{{$guid}}@test.local",
+  "name": "Weak",
+  "password": "abcdefgh"
+}
+
+### R15 - another user asks for the demo user's account (expect 403)
+GET {{baseUrl}}/api/accounts/{{demoDebit}}
+Authorization: Bearer {{register.response.body.$.accessToken}}
+
+### R15 - an account that does not exist (expect 404)
+GET {{baseUrl}}/api/accounts/00000000-0000-0000-0000-000000000099
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### R16 - both accountId and currency (expect 400)
+GET {{baseUrl}}/api/statistics?currency=RUB&accountId={{demoDebit}}&from=2026-09-01&to=2026-09-30
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### R16 - neither accountId nor currency (expect 400)
+GET {{baseUrl}}/api/statistics?from=2026-09-01&to=2026-09-30
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### R16 - period longer than 366 days (expect 400)
+GET {{baseUrl}}/api/statistics?currency=RUB&from=2025-01-01&to=2026-09-30
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### Statistics - unknown groupBy (expect 400)
+GET {{baseUrl}}/api/statistics?currency=RUB&from=2026-09-01&to=2026-09-30&groupBy=week
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### Statistics - currency outside the accepted set (expect 400)
+GET {{baseUrl}}/api/statistics?currency=XYZ&from=2026-09-01&to=2026-09-30
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### No token (expect 401 with a ProblemDetails body)
+GET {{baseUrl}}/api/accounts
+
+### Validation - operation without accountId (expect 400)
+POST {{baseUrl}}/api/operations
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "categoryId": "{{foodCategory}}",
+  "type": "Expense",
+  "amount": 10.00,
+  "date": "2026-10-05"
+}
+
+### Validation - operation without date (expect 400)
+POST {{baseUrl}}/api/operations
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "accountId": "{{demoDebit}}",
+  "categoryId": "{{foodCategory}}",
+  "type": "Expense",
+  "amount": 10.00
+}
+
+### Validation - amount with three decimals, R2 (expect 400)
+POST {{baseUrl}}/api/operations
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "accountId": "{{demoDebit}}",
+  "categoryId": "{{foodCategory}}",
+  "type": "Expense",
+  "amount": 10.123,
+  "date": "2026-10-05"
+}
+
+### Validation - transfer without toAccountId (expect 400)
+POST {{baseUrl}}/api/transfers
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "fromAccountId": "{{demoCash}}",
+  "amount": 10.00,
+  "date": "2026-10-05"
+}
+
+### Validation - account start amount with three decimals (expect 400)
+POST {{baseUrl}}/api/accounts
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "name": "Bad",
+  "currency": "EUR",
+  "startAmount": 10.555
+}
+
+### Validation - account name longer than 100 characters (expect 400)
+POST {{baseUrl}}/api/accounts
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "currency": "EUR",
+  "startAmount": 0
+}
+
+### Validation - currency outside the accepted set (expect 400)
+POST {{baseUrl}}/api/accounts
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{
+  "name": "Bad currency",
+  "currency": "ABC",
+  "startAmount": 0
+}
+
+### Validation - archive with an empty body (expect 400)
+PATCH {{baseUrl}}/api/accounts/{{demoSavings}}/archive
+Authorization: Bearer {{login.response.body.$.accessToken}}
+Content-Type: application/json
+
+{}
+
+### Validation - page 0 (expect 400)
+GET {{baseUrl}}/api/operations?page=0
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### Validation - pageSize 101 (expect 400)
+GET {{baseUrl}}/api/operations?pageSize=101
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### Validation - unknown sortBy (expect 400)
+GET {{baseUrl}}/api/operations?sortBy=name
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### Validation - transfers pageSize 101 (expect 400)
+GET {{baseUrl}}/api/transfers?pageSize=101
+Authorization: Bearer {{login.response.body.$.accessToken}}
+
+### Validation - from after to (expect 400)
+GET {{baseUrl}}/api/operations?from=2026-09-30&to=2026-09-01
 Authorization: Bearer {{login.response.body.$.accessToken}}
